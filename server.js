@@ -23,8 +23,22 @@ const upload = multer({
 });
 
 function getDriveClient() {
+  if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    const auth = new google.auth.GoogleAuth({
+      credentials,
+      scopes: ['https://www.googleapis.com/auth/drive'],
+    });
+    return google.drive({ version: 'v3', auth });
+  }
+
+  const fs = require('fs');
+  const renderSecretPath = '/etc/secrets/service-account-key.json';
+  const localPath = path.resolve(__dirname, KEY_FILE);
+  const keyFile = fs.existsSync(renderSecretPath) ? renderSecretPath : localPath;
+
   const auth = new google.auth.GoogleAuth({
-    keyFile: path.resolve(__dirname, KEY_FILE),
+    keyFile,
     scopes: ['https://www.googleapis.com/auth/drive'],
   });
   return google.drive({ version: 'v3', auth });
