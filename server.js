@@ -22,7 +22,31 @@ const upload = multer({
   },
 });
 
+function getOAuth2Client(req) {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const redirectUri =
+    process.env.GOOGLE_REDIRECT_URI ||
+    (req
+      ? `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}/oauth2callback`
+      : 'https://student-work-uploader.onrender.com/oauth2callback');
+
+  return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+}
+
 function getDriveClient() {
+  if (
+    process.env.GOOGLE_CLIENT_ID &&
+    process.env.GOOGLE_CLIENT_SECRET &&
+    process.env.GOOGLE_REFRESH_TOKEN
+  ) {
+    const oauth2Client = getOAuth2Client();
+    oauth2Client.setCredentials({
+      refresh_token: process.env.GOOGLE_REFRESH_TOKEN,
+    });
+    return google.drive({ version: 'v3', auth: oauth2Client });
+  }
+
   if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
     const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
     const auth = new google.auth.GoogleAuth({
@@ -43,6 +67,42 @@ function getDriveClient() {
   });
   return google.drive({ version: 'v3', auth });
 }
+
+// OAuth 2.0 avtorizasiya (bir dəfəlik refresh token almaq üçün)
+app.get('/auth', (req, res) => {
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    return res.status(500).send('GOOGLE_CLIENT_ID və GOOGLE_CLIENT_SECRET təyin edilməyib.');
+  }
+  const oauth2Client = getOAuth2Client(req);
+  const url = oauth2Client.generateAuthUrl({
+    access_type: 'offline',
+    prompt: 'consent',
+    scope: ['https://www.googleapis.com/auth/drive'],
+  });
+  res.redirect(url);
+});
+
+app.get('/oauth2callback', async (req, res) => {
+  const code = req.query.code;
+  if (!code) {
+    return res.status(400).send('Kod tapılmadı.');
+  }
+  try {
+    const oauth2Client = getOAuth2Client(req);
+    const { tokens } = await oauth2Client.getToken(code);
+    res.send(`
+      <html>
+        <body style="font-family:sans-serif;padding:32px;max-width:720px;margin:auto;">
+          <h2>Google Drive Qoşulması Uğurludur!</h2>
+          <p>Aşağıdakı <b>GOOGLE_REFRESH_TOKEN</b> dəyərini Render Environment Variables bölməsinə əlavə edin:</p>
+          <textarea id="rt" rows="4" style="width:100%;padding:10px;font-family:monospace;" readonly>${tokens.refresh_token || 'Refresh token gəlmədi (yenidən /auth açın)'}</textarea>
+        </body>
+      </html>
+    `);
+  } catch (err) {
+    res.status(500).send('Token alınarkən xəta: ' + err.message);
+  }
+});
 
 function checkConfig(res) {
   if (!FOLDER_ID) {
